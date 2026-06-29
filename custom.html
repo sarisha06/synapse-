@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Synapse - Custom Input</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://webgazer.cs.brown.edu/webgazer.js"></script>
+    <style>
+        #webgazerGazeDot {
+            background-color: red !important;
+            opacity: 0.7 !important;
+            width: 20px !important;
+            height: 20px !important;
+        }
+        .btn {
+            transition: background-color 0.2s, transform 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.5rem; /* Larger text for quadrants */
+        }
+        .gaze-hover {
+            background-color: #dbeafe !important;
+            transform: scale(1.05);
+            outline: 3px solid #3b82f6;
+        }
+        .selected {
+             background-color: #3b82f6 !important;
+             color: white !important;
+        }
+        .quadrant-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 1rem;
+            width: 100%;
+            height: 70vh; /* Make it take up most of the vertical space */
+        }
+        .letter-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr); /* 3x3 grid for letters */
+            grid-template-rows: repeat(3, 1fr);
+            gap: 1rem;
+            width: 100%;
+            height: 70vh;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen font-sans p-4">
+
+    <div class="w-full max-w-4xl mb-4">
+        <div id="output-text" class="w-full h-24 bg-white rounded-lg shadow-md text-3xl p-4 flex items-center"></div>
+        <div id="status-text" class="text-xl text-gray-600 mt-2 text-center">Calibrating... Look around the screen.</div>
+    </div>
+
+    <div id="keyboard-container" class="w-full max-w-4xl">
+        </div>
+
+    <script>
+        // --- DOM Elements ---
+        const statusText = document.getElementById('status-text');
+        const outputText = document.getElementById('output-text');
+        const keyboardContainer = document.getElementById('keyboard-container');
+
+        // --- Global State ---
+        let currentGazedElement = null;
+        let isSelectionMade = false;
+        let activeButtons = [];
+        let currentView = 'QUADRANT'; // Can be 'QUADRANT' or 'LETTER'
+
+        // --- Keyboard Layout ---
+        const keyboardLayout = {
+            "quadrant-1": ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+            "quadrant-2": ["J", "K", "L", "M", "N", "O", "P", "Q", "R"],
+            "quadrant-3": ["S", "T", "U", "V", "W", "X", "Y", "Z", "."],
+            "quadrant-4": ["SPACE", "<-", "SPEAK", "CLEAR", "Back"]
+        };
+
+        // --- Gaze Detection ---
+        function isGazeInElement(element, gazeData) {
+            if (!element || !gazeData) return false;
+            const rect = element.getBoundingClientRect();
+            return (gazeData.x >= rect.left && gazeData.x <= rect.right && gazeData.y >= rect.top && gazeData.y <= rect.bottom);
+        }
+
+        async function startWebGazer() {
+            await webgazer.applyKalmanFilter(true);
+            webgazer.setGazeListener((gazeData, elapsedTime) => {
+                if (gazeData == null || isSelectionMade) return;
+
+                let hoveredElement = null;
+                for (const btn of activeButtons) {
+                    if (isGazeInElement(btn, gazeData)) {
+                        hoveredElement = btn;
+                        break;
+                    }
+                }
+
+                // Update hover effect only when the gazed element changes
+                if (hoveredElement !== currentGazedElement) {
+                    if (currentGazedElement) currentGazedElement.classList.remove('gaze-hover');
+                    if (hoveredElement) hoveredElement.classList.add('gaze-hover');
+                    currentGazedElement = hoveredElement;
+                }
+            }).begin();
+            webgazer.showPredictionPoints(true);
+            statusText.textContent = 'Look at an option and press SPACEBAR to select.';
+        }
+
+        // --- Keyboard Rendering Logic ---
+        function renderQuadrantView() {
+            currentView = 'QUADRANT';
+            keyboardContainer.innerHTML = ''; // Clear previous view
+            const grid = document.createElement('div');
+            grid.className = 'quadrant-grid';
+
+            Object.keys(keyboardLayout).forEach((quadrantId, index) => {
+                const btn = document.createElement('button');
+                btn.id = quadrantId;
+                btn.className = 'btn bg-white rounded-lg shadow-lg';
+                // Display a preview of the letters in the quadrant
+                const letters = keyboardLayout[quadrantId];
+                btn.textContent = `${letters[0]}-${letters[letters.length - 1]}`;
+                 if(quadrantId === "quadrant-4"){
+                    btn.textContent = "Tools"
+                }
+                grid.appendChild(btn);
+            });
+
+            keyboardContainer.appendChild(grid);
+            activeButtons = document.querySelectorAll('#keyboard-container .btn');
+            currentGazedElement = null;
+            isSelectionMade = false;
+            statusText.textContent = 'Select a quadrant.';
+        }
+
+        function renderLetterView(quadrantId) {
+            currentView = 'LETTER';
+            keyboardContainer.innerHTML = ''; // Clear previous view
+            const grid = document.createElement('div');
+            grid.className = 'letter-grid';
+
+            const letters = keyboardLayout[quadrantId];
+            letters.forEach(letter => {
+                const btn = document.createElement('button');
+                btn.id = `letter-${letter}`;
+                btn.dataset.letter = letter;
+                btn.className = 'btn bg-white rounded-lg shadow-lg';
+                btn.textContent = letter;
+                grid.appendChild(btn);
+            });
+
+            keyboardContainer.appendChild(grid);
+            activeButtons = document.querySelectorAll('#keyboard-container .btn');
+            currentGazedElement = null;
+            isSelectionMade = false;
+            statusText.textContent = 'Select a letter or action.';
+        }
+
+        // --- Action Handlers ---
+        function handleSelection() {
+            if (!currentGazedElement) return;
+
+            isSelectionMade = true;
+            currentGazedElement.classList.add('selected');
+
+            if (currentView === 'QUADRANT') {
+                const quadrantId = currentGazedElement.id;
+                // Wait a moment before rendering the next view so the user sees the selection
+                setTimeout(() => renderLetterView(quadrantId), 300);
+            } else if (currentView === 'LETTER') {
+                const letter = currentGazedElement.dataset.letter;
+                handleKeyPress(letter);
+                // Go back to quadrant view after selection
+                setTimeout(renderQuadrantView, 300);
+            }
+        }
+
+        function handleKeyPress(key) {
+            let currentText = outputText.textContent;
+            switch (key) {
+                case 'SPACE':
+                    outputText.textContent += ' ';
+                    break;
+                case '<-': // Backspace
+                    outputText.textContent = currentText.slice(0, -1);
+                    break;
+                case 'SPEAK':
+                    speakText(currentText);
+                    break;
+                case 'CLEAR':
+                    outputText.textContent = '';
+                    break;
+                case 'Back':
+                    renderQuadrantView();
+                    break;
+                default: // A letter
+                    outputText.textContent += key;
+            }
+        }
+        
+        // --- Text to Speech ---
+        function speakText(text) {
+            if (!text) return;
+            statusText.textContent = `Speaking: "${text}"`;
+            const utterance = new SpeechSynthesisUtterance(text);
+            window.speechSynthesis.speak(utterance);
+            utterance.onend = () => {
+                 statusText.textContent = 'Select a quadrant.';
+            };
+        }
+
+
+        // --- Event Listeners ---
+        document.addEventListener('keydown', function(e) {
+            if (e.code === 'Space' && !isSelectionMade) {
+                e.preventDefault();
+                handleSelection();
+            }
+        });
+
+        // --- Initialization ---
+        window.onload = () => {
+            renderQuadrantView();
+            startWebGazer();
+        };
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Synapse - Thought to Speech</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Make the prediction dot more visible */
+        #webgazerGazeDot {
+            background-color: red !important;
+            opacity: 0.7 !important;
+            width: 20px !important;
+            height: 20px !important;
+            border-radius: 50%;
+            box-shadow: 0 0 10px rgba(255, 0, 0, 0.7);
+        }
+        .btn {
+            transition: background-color 0.2s, transform 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+        /* Style for when the button is actively being looked at */
+        .gaze-hover {
+            background-color: #dbeafe !important; /* A light blue hover effect */
+            transform: scale(1.05);
+            outline: 3px solid #3b82f6; /* Blue outline for hovered item */
+        }
+        /* Style for when the button is selected */
+        .selected {
+            background-color: #3b82f6 !important; /* A darker blue */
+            color: white !important;
+            transform: scale(1.05);
+        }
+        .suggestion-btn, .keyboard-btn, .prediction-btn {
+            word-break: break-word; /* Ensure long text wraps */
+        }
+        /* MODIFIED Styles for the Quadrant Keyboard to fit the new layout */
+        .quadrant-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 1rem;
+            width: 100%;
+            height: 50vh; /* Adjusted height */
+        }
+        .letter-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr); /* 3x3 grid for letters */
+            grid-template-rows: repeat(3, 1fr);
+            gap: 1rem;
+            width: 100%;
+            height: 50vh; /* Adjusted height */
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen font-sans p-4">
+
+    <div class="w-full max-w-4xl text-center mb-6">
+        <h1 class="text-5xl font-bold text-gray-800">Synapse</h1>
+        <p class="text-xl text-gray-600 mt-2">Converse at the speed of thought.</p>
+    </div>
+
+    <div id="main-view" class="w-full max-w-4xl">
+        <div id="status-container" class="my-6 w-full max-w-3xl mx-auto h-24 bg-white rounded-lg shadow-md flex items-center justify-center p-4 text-center">
+            <p id="status-text" class="text-2xl text-gray-700">Calibrating... Please move your mouse and click around the screen.</p>
+        </div>
+        <div id="intent-grid" class="grid grid-cols-3 gap-6 w-full">
+            <button id="I feel..." class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">I feel...</button>
+            <button id="I want..." class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">I want...</button>
+            <button id="Something's wrong" class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">Something's wrong</button>
+            <button id="Personal Care" class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">Personal Care</button>
+            <button id="Environment" class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">Environment</button>
+            <button id="Talk" class="btn intent-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40">Talk</button>
+        </div>
+        <div id="phrase-grid" class="hidden grid grid-cols-2 gap-6 w-full"></div>
+    </div>
+
+    <div id="talk-view" class="hidden w-full max-w-4xl">
+         <div id="talk-status-container" class="my-6 w-full max-w-3xl mx-auto min-h-[6rem] bg-white rounded-lg shadow-md flex flex-col items-center justify-center p-4 text-center">
+            <p id="talk-status-text" class="text-2xl text-gray-800 font-semibold mb-2">Initializing Microphone...</p>
+            <p id="transcript-text" class="text-lg text-gray-600"></p>
+        </div>
+        <div id="suggestions-grid" class="grid grid-cols-2 gap-6 w-full mb-6"></div>
+        <div class="grid grid-cols-2 gap-6 w-full">
+             <button id="Custom" class="btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-28">Custom Input</button>
+            <button id="BackToMain" class="btn bg-gray-300 text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-28">End Conversation</button>
+        </div>
+    </div>
+
+    <div id="custom-input-view" class="hidden w-full max-w-4xl flex flex-col items-center">
+        <div class="w-full max-w-3xl mx-auto min-h-[6rem] bg-white rounded-lg shadow-md flex items-center justify-center p-4">
+            <p id="custom-text-display" class="text-3xl text-gray-800 font-semibold w-full text-center h-12 overflow-x-auto"></p>
+        </div>
+        <div id="prediction-bar" class="grid grid-cols-3 gap-4 w-full max-w-3xl mx-auto my-4 h-24"></div>
+        <div id="keyboard-container" class="w-full max-w-4xl"></div>
+    </div>
+
+
+    <script src="https://webgazer.cs.brown.edu/webgazer.js"></script>
+    <script>
+        // --- Global DOM Elements ---
+        const mainView = document.getElementById('main-view');
+        const talkView = document.getElementById('talk-view');
+        const customInputView = document.getElementById('custom-input-view');
+        const statusText = document.getElementById('status-text');
+        const intentGrid = document.getElementById("intent-grid");
+        const phraseGrid = document.getElementById("phrase-grid");
+        const predictionBar = document.getElementById('prediction-bar');
+
+        // --- Global State ---
+        let isSelectionMade = false;
+        let currentGazedElement = null;
+        let activeButtons = document.querySelectorAll('.intent-btn');
+        let predictionDebounceTimer;
+        let lastTranscript = '';
+
+        // --- Gaze Detection & Webgazer Utilities ---
+        async function startWebGazer() {
+            try {
+                if (webgazer && typeof webgazer.applyKalmanFilter === 'function') {
+                    await webgazer.applyKalmanFilter(true);
+                }
+            } catch (err) {
+                console.warn('applyKalmanFilter failed:', err);
+            }
+            try {
+                webgazer.setGazeListener((gazeData, elapsedTime) => {
+                    try {
+                        if (gazeData == null || isSelectionMade) return;
+                        let hoveredElement = null;
+                        for (const btn of activeButtons) {
+                            if (!btn) continue;
+                            if (isGazeInElement(btn, gazeData)) {
+                                hoveredElement = btn;
+                                break;
+                            }
+                        }
+                        if (hoveredElement !== currentGazedElement) {
+                            if (currentGazedElement) currentGazedElement.classList.remove('gaze-hover');
+                            if (hoveredElement) hoveredElement.classList.add('gaze-hover');
+                            currentGazedElement = hoveredElement;
+                        }
+                    } catch (innerErr) {
+                        console.error('Error in gaze listener:', innerErr);
+                    }
+                });
+                if (typeof webgazer.begin === 'function') webgazer.begin();
+                webgazer.showPredictionPoints(true);
+                statusText.textContent = 'Look at an option and press SPACEBAR to select.';
+                activeButtons = document.querySelectorAll('.intent-btn');
+            } catch (err) {
+                console.error('Failed to initialize webgazer listener:', err);
+            }
+        }
+        function isGazeInElement(element, gazeData) {
+            if (!element || !gazeData) return false;
+            if (!(element.offsetWidth || element.offsetHeight)) return false;
+            const rect = element.getBoundingClientRect();
+            return (gazeData.x >= rect.left && gazeData.x <= rect.right && gazeData.y >= rect.top && gazeData.y <= rect.bottom);
+        }
+        function safeResumeWebgazer() {
+            try {
+                if (window.webgazer && typeof window.webgazer.resume === 'function') {
+                    webgazer.resume();
+                }
+            } catch (e) {
+                console.warn('webgazer resume failed', e);
+            }
+        }
+        function safePauseWebgazer() {
+            try {
+                if (window.webgazer && typeof window.webgazer.pause === 'function') {
+                    webgazer.pause();
+                }
+            } catch (e) {
+                console.warn('webgazer pause failed', e);
+            }
+        }
+
+        // --- Main View & Phrase Logic ---
+        const phrases = { "I feel...": ["I am feeling dizzy.", "I'm feeling tired.", "I'm uncomfortable, please check my position.", "I am in pain."], "I want...": ["I would like a drink.", "I would like to eat.", "I want to listen to music.", "I would like some quiet time."], "Something's wrong": ["I am feeling sick.", "It's too hot in here.", "It's too cold in here.", "I need help, please."], "Personal Care": ["I need to use the washroom.", "I would like to wash my face.", "I would like to change my clothes.", "I'm feeling unclean and need assistance."], "Environment": ["Please turn on the television.", "Please adjust the lights.", "Please open the window.", "Please close the door."] };
+
+        function selectIntent(element) {
+            if (!element) return;
+            const intent = element.id;
+            if (intent === "Talk") {
+                switchToTalkView();
+                return;
+            }
+            intentGrid.classList.add('hidden');
+            phraseGrid.classList.remove('hidden');
+            phraseGrid.innerHTML = '';
+            phrases[intent].forEach(phrase => {
+                const btn = document.createElement('button');
+                btn.dataset.phrase = phrase;
+                btn.className = 'btn phrase-btn bg-white text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40 p-2';
+                btn.textContent = phrase;
+                phraseGrid.appendChild(btn);
+            });
+            const backBtn = document.createElement('button');
+            backBtn.dataset.phrase = 'Back';
+            backBtn.className = 'btn phrase-btn bg-gray-300 text-2xl font-semibold text-gray-800 rounded-lg shadow-lg h-40 col-span-2';
+            backBtn.textContent = 'Back';
+            phraseGrid.appendChild(backBtn);
+            
+            activeButtons = document.querySelectorAll('.phrase-btn');
+            currentGazedElement = null;
+            isSelectionMade = false;
+        }
+
+        function selectPhrase(element) {
+            if (!element) return;
+            const phrase = element.dataset.phrase;
+            if (phrase === 'Back') {
+                resetMainView();
+                return;
+            }
+            element.classList.add('selected');
+            speakText(phrase, resetMainView);
+        }
+
+        function resetMainView() {
+            if (currentGazedElement) currentGazedElement.classList.remove('selected');
+            currentGazedElement = null;
+            phraseGrid.classList.add('hidden');
+            intentGrid.classList.remove('hidden');
+            activeButtons = document.querySelectorAll('.intent-btn');
+            statusText.textContent = 'Look at an option and press SPACEBAR to select.';
+            isSelectionMade = false;
+        }
+
+        // --- View Switching Logic ---
+        function switchToTalkView() {
+            mainView.classList.add('hidden');
+            customInputView.classList.add('hidden');
+            talkView.classList.remove('hidden');
+            activeButtons = document.querySelectorAll('.suggestion-btn, #Custom, #BackToMain');
+            currentGazedElement = null;
+            setTalkState('LISTENING');
+        }
+
+        function switchToMainView() {
+            customInputView.classList.add('hidden');
+            talkView.classList.add('hidden');
+            mainView.classList.remove('hidden');
+            setTalkState('INACTIVE');
+        }
+        
+        function switchToCustomInputView() {
+            talkView.classList.add('hidden');
+            customInputView.classList.remove('hidden');
+            renderQuadrantView();
+            setTalkState('CUSTOM_INPUT');
+        }
+
+        // --- Talk View State Machine ---
+        const talkStatusText = document.getElementById('talk-status-text');
+        const transcriptText = document.getElementById('transcript-text');
+        const suggestionsGrid = document.getElementById('suggestions-grid');
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition = null;
+        let talkState = 'INACTIVE';
+
+        function setTalkState(newState) {
+            if (talkState === newState) return;
+            talkState = newState;
+
+            switch (newState) {
+                case 'LISTENING':
+                    isSelectionMade = false;
+                    suggestionsGrid.innerHTML = '';
+                    transcriptText.textContent = '';
+                    startListening();
+                    break;
+                case 'WAITING_FOR_USER_RESPONSE':
+                    stopListening(() => {
+                        safeResumeWebgazer();
+                        activeButtons = document.querySelectorAll('.suggestion-btn, #Custom, #BackToMain');
+                        isSelectionMade = false;
+                    });
+                    talkStatusText.textContent = 'Waiting for your response...';
+                    break;
+                case 'USER_IS_SPEAKING':
+                    break;
+                case 'CUSTOM_INPUT':
+                     stopListening(() => {
+                        safeResumeWebgazer();
+                        isSelectionMade = false;
+                    });
+                    break;
+                case 'INACTIVE':
+                    stopListening(() => {
+                        safeResumeWebgazer();
+                        resetMainView();
+                    });
+                    break;
+            }
+        }
+        
+        function startListening() {
+            if (SpeechRecognition) {
+                recognition = new SpeechRecognition();
+                recognition.continuous = true;
+                recognition.interimResults = true;
+                recognition.onstart = () => talkStatusText.textContent = 'Listening...';
+                recognition.onend = () => {
+                    if (talkState === 'LISTENING') recognition.start();
+                };
+                recognition.onerror = (e) => talkStatusText.textContent = `Mic Error: ${e.error}`;
+                let debounceTimer;
+                recognition.onresult = (event) => {
+                    let finalTranscript = '';
+                    for (let i = event.resultIndex; i < event.results.length; ++i) {
+                        if (event.results[i].isFinal) finalTranscript += event.results[i][0].transcript;
+                    }
+                    if (finalTranscript) {
+                        transcriptText.textContent = `They said: "${finalTranscript}"`;
+                        lastTranscript = finalTranscript.trim();
+                        clearTimeout(debounceTimer);
+                        debounceTimer = setTimeout(() => getSuggestions(finalTranscript.trim()), 1200);
+                    }
+                };
+                recognition.start();
+            } else {
+                talkStatusText.textContent = 'Speech recognition not supported.';
+            }
+        }
+        function stopListening(callback) {
+            if (recognition) {
+                recognition.onend = callback;
+                try {
+                    recognition.stop();
+                } catch (e) {
+                    recognition = null;
+                    if(callback) callback();
+                }
+                recognition = null;
+            } else if (callback) {
+                callback();
+            }
+        }
+        async function getSuggestions(transcript) {
+            if (!transcript) return;
+            talkStatusText.textContent = 'Thinking...';
+            try {
+                const response = await fetch('http://127.0.0.1:8000/generate_suggestion', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ transcript }),
+                });
+                if (!response.ok) throw new Error(`HTTP error! ${response.status}`);
+                const data = await response.json();
+                displaySuggestions(data.suggestions);
+                setTalkState('WAITING_FOR_USER_RESPONSE');
+            } catch (error) {
+                console.error("Error fetching suggestions:", error);
+                talkStatusText.textContent = 'Could not get suggestions.';
+            }
+        }
+        function displaySuggestions(suggestions) {
+            suggestionsGrid.innerHTML = '';
+            if (!suggestions || !suggestions.length) return;
+            suggestions.forEach(phrase => {
+                const btn = document.createElement('button');
+                btn.className = 'btn suggestion-btn bg-white text-xl font-semibold text-gray-800 rounded-lg shadow-lg h-32 p-4';
+                btn.textContent = phrase;
+                btn.dataset.phrase = phrase;
+                suggestionsGrid.appendChild(btn);
+            });
+            activeButtons = document.querySelectorAll('.suggestion-btn, #Custom, #BackToMain');
+            currentGazedElement = null;
+        }
+
+        // --- Custom Input & Prediction Logic ---
+        const customTextDisplay = document.getElementById('custom-text-display');
+        const keyboardContainer = document.getElementById('keyboard-container');
+        let currentKeyboardView = 'QUADRANT';
+        const keyboardLayout = { "quadrant-1": ["A", "B", "C", "D", "E", "F", "G", "H", "I"], "quadrant-2": ["J", "K", "L", "M", "N", "O", "P", "Q", "R"], "quadrant-3": ["S", "T", "U", "V", "W", "X", "Y", "Z", "."], "quadrant-4": ["SPACE", "<-", "SPEAK", "CLEAR", "Back"] };
+        
+        function renderQuadrantView() {
+            currentKeyboardView = 'QUADRANT';
+            keyboardContainer.innerHTML = '';
+            const grid = document.createElement('div');
+            grid.className = 'quadrant-grid';
+            Object.keys(keyboardLayout).forEach((quadrantId) => {
+                const btn = document.createElement('button');
+                btn.id = quadrantId;
+                btn.dataset.key = quadrantId;
+                btn.className = 'btn keyboard-btn bg-white rounded-lg shadow-lg text-4xl font-bold';
+                const letters = keyboardLayout[quadrantId];
+                btn.textContent = (quadrantId === "quadrant-4") ? "Tools" : `${letters[0]}-${letters[letters.length - 1]}`;
+                grid.appendChild(btn);
+            });
+            keyboardContainer.appendChild(grid);
+            updateActiveButtons();
+        }
+
+        function renderLetterView(quadrantId) {
+            currentKeyboardView = 'LETTER';
+            keyboardContainer.innerHTML = '';
+            const grid = document.createElement('div');
+            grid.className = 'letter-grid';
+            const letters = keyboardLayout[quadrantId];
+            letters.forEach(letter => {
+                const btn = document.createElement('button');
+                btn.id = `letter-${letter}`;
+                btn.dataset.key = letter;
+                btn.className = 'btn keyboard-btn bg-white rounded-lg shadow-lg text-4xl font-bold';
+                btn.textContent = letter;
+                grid.appendChild(btn);
+            });
+            keyboardContainer.appendChild(grid);
+            updateActiveButtons();
+        }
+
+        function handleKeyPress(key) {
+            let currentText = customTextDisplay.textContent;
+            switch (key) {
+                case 'SPACE': customTextDisplay.textContent += ' '; break;
+                case '<-': customTextDisplay.textContent = currentText.slice(0, -1); break;
+                case 'SPEAK':
+                    if (customTextDisplay.textContent) {
+                         speakText(customTextDisplay.textContent, () => {
+                            customTextDisplay.textContent = '';
+                            predictionBar.innerHTML = '';
+                            switchToTalkView(); 
+                         });
+                    } else {
+                        isSelectionMade = false;
+                    }
+                    return;
+                case 'CLEAR':
+                    customTextDisplay.textContent = '';
+                    predictionBar.innerHTML = '';
+                    isSelectionMade = false;
+                    return;
+                case 'Back': switchToTalkView(); return;
+                default: customTextDisplay.textContent += key;
+            }
+            
+            clearTimeout(predictionDebounceTimer);
+            if (customTextDisplay.textContent.trim().length > 0) {
+                 predictionDebounceTimer = setTimeout(() => { getPredictions(customTextDisplay.textContent); }, 800);
+            } else {
+                predictionBar.innerHTML = '';
+                updateActiveButtons();
+            }
+        }
+        
+        async function getPredictions(text) {
+            predictionBar.innerHTML = '<p class="text-gray-500 col-span-3 text-center">Getting predictions...</p>';
+            try {
+                const response = await fetch('http://127.0.0.1:8000/generate_prediction', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: text, transcript: lastTranscript }),
+                });
+                if (!response.ok) throw new Error(`HTTP error! ${response.status}`);
+                const data = await response.json();
+                displayPredictions(data.predictions);
+            } catch (error) {
+                console.error("Error fetching predictions:", error);
+                predictionBar.innerHTML = '<p class="text-red-500 col-span-3 text-center">Could not get predictions.</p>';
+            }
+        }
+
+        function displayPredictions(predictions) {
+            predictionBar.innerHTML = '';
+            if (!predictions || predictions.length === 0) {
+                updateActiveButtons();
+                return;
+            };
+            predictions.forEach(phrase => {
+                const btn = document.createElement('button');
+                btn.className = 'btn prediction-btn bg-blue-100 text-xl font-semibold text-blue-800 rounded-lg shadow-lg p-2 h-full';
+                btn.textContent = phrase;
+                btn.dataset.phrase = phrase;
+                predictionBar.appendChild(btn);
+            });
+            updateActiveButtons();
+        }
+        function updateActiveButtons() {
+            activeButtons = document.querySelectorAll('.keyboard-btn, .prediction-btn');
+            currentGazedElement = null;
+            isSelectionMade = false;
+        }
+
+        // --- User Dictionary Logic ---
+        async function updateUserDictionary(text) {
+            if (!text) return;
+            try {
+                const response = await fetch('http://127.0.0.1:8000/update_dictionary', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phrase: text.trim() }),
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! Status: ${response.status} - ${response.statusText}`);
+                }
+
+                const result = await response.json();
+                console.log("Dictionary update status:", result.message);
+
+            } catch (error) {
+                console.error("Could not update user dictionary. Error:", error);
+            }
+        }
+
+        // --- Shared Utilities ---
+        function speakText(text, onEndCallback) {
+            if (!text) {
+                if (onEndCallback) onEndCallback();
+                return;
+            };
+            
+            updateUserDictionary(text);
+
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.onend = () => {
+                if (onEndCallback) setTimeout(onEndCallback, 500);
+            };
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // --- Event Listeners ---
+        document.addEventListener('keydown', (e) => (e.code === 'Space') && handleSelection(currentGazedElement, e));
+        document.addEventListener('click', (e) => handleSelection(e.target.closest('.btn'), e));
+
+        // --- Centralized Selection Handler ---
+        function handleSelection(selectedElement, event) {
+            if (!selectedElement || isSelectionMade) return;
+            if (event) event.preventDefault();
+
+            isSelectionMade = true;
+
+            if (talkState === 'INACTIVE') {
+                if (selectedElement.classList.contains('intent-btn')) selectIntent(selectedElement);
+                else if (selectedElement.classList.contains('phrase-btn')) selectPhrase(selectedElement);
+            }
+            else if (talkState === 'WAITING_FOR_USER_RESPONSE') {
+                if (selectedElement.id === 'Custom') switchToCustomInputView();
+                else if (selectedElement.id === 'BackToMain') switchToMainView();
+                else if (selectedElement.classList.contains('suggestion-btn')) {
+                    setTalkState('USER_IS_SPEAKING');
+                    const phrase = selectedElement.dataset.phrase;
+                    speakText(phrase, () => setTalkState('LISTENING'));
+                }
+            } 
+            else if (talkState === 'CUSTOM_INPUT') {
+                 if (selectedElement.classList.contains('prediction-btn')) {
+                    setTalkState('USER_IS_SPEAKING');
+                    const phrase = selectedElement.dataset.phrase;
+                    speakText(phrase, () => {
+                        customTextDisplay.textContent = '';
+                        predictionBar.innerHTML = '';
+                        switchToTalkView();
+                    });
+                 } else if (selectedElement.classList.contains('keyboard-btn')) {
+                    selectedElement.classList.add('selected');
+                    const key = selectedElement.dataset.key;
+                    if (currentKeyboardView === 'QUADRANT') {
+                        setTimeout(() => renderLetterView(key), 300);
+                    } else if (currentKeyboardView === 'LETTER') {
+                        handleKeyPress(key);
+                        setTimeout(renderQuadrantView, 300);
+                    }
+                 }
+            } else {
+                isSelectionMade = false;
+            }
+        }
+        
+        // --- Initialization ---
+        function waitForWebGazer() {
+            if (window.webgazer) {
+                startWebGazer();
+            } else {
+                setTimeout(waitForWebGazer, 100);
+            }
+        }
+        window.onload = waitForWebGazer;
+
+    </script>
+</body>
+</html>
